@@ -272,11 +272,10 @@ openssl ca -in ${DV_DIR}/${DOMAIN}.csr -out ${DV_DIR}/${DOMAIN}.crt \
   -days=398 -config ${AGENT_DIR}/openssl.cnf -extensions v3_ca
 
 # 6，merge domain.pem
-cat ${DV_DIR}/${DOMAIN}.crt ${AGENT_DIR}/key/cacert.crt ${ROOT_DIR}/key/cacert.crt > ${DV_DIR}/${DOMAIN}.cer
-cat ${DV_DIR}/${DOMAIN}.key ${DV_DIR}/${DOMAIN}.cer > ${DV_DIR}/${DOMAIN}.pem 
+cat ${DV_DIR}/${DOMAIN}.crt ${AGENT_DIR}/key/cacert.crt ${ROOT_DIR}/key/cacert.crt > ${DV_DIR}/${DOMAIN}_all.crt
 
 # 7，view
-openssl x509 -text -in ${DV_DIR}/${DOMAIN}.pem
+openssl x509 -text -in ${DV_DIR}/${DOMAIN}_all.crt
 
 ```
 
@@ -293,6 +292,129 @@ openssl x509 -text -in ${DV_DIR}/${DOMAIN}.pem
    2. 在v3_ca字段中 basicConstraints=CA:TRUE，表明要签发CA证书。
 
 CA和终端证书是有区别的，CA是用来颁发终端证书和签发二级CA的，且两者是互斥的。
+
+
+
+### 1.4 crl
+
+终端域名证书注销列表。
+
+以下是基于最通用的 **OpenSSL 私有 CA** 完整操作样例。
+
+准备阶段：确定环境与文件
+
+假设你的私有 CA 目录结构如下：
+
+- `openssl.cnf`：CA 配置文件
+
+- `index.txt`：CA 证书数据库（记录已签发和已吊销的证书状态）
+
+- `ca.crt` / `ca.key`：根 CA 证书与私钥
+
+- `certs/xx.8ops.top.crt`：需要被吊销的域名证书
+
+- `/var/www/crl/ca.crl`：Nginx 对外提供下载的 CRL 文件路径
+
+  
+
+#### 第一步：执行吊销命令
+
+运行 `openssl ca -revoke` 命令将 `xx.8ops.top.crt` 加入吊销列表：
+
+```bash
+openssl ca -config openssl.cnf \
+  -revoke certs/xx.8ops.top.crt \
+  -crl_reason keyCompromise
+```
+
+- **参数说明 (`-crl_reason`)**：指定吊销原因（可选，但建议加上），常见值包括：
+  - `keyCompromise`：私钥泄露（最常用，强制立即生效）
+  - `cessationOfOperation`：域名停用或业务下线
+  - `superseded`：证书已被新证书替代
+
+**验证数据库状态：**
+执行后查看 `index.txt` 文件，你会发现 `xx.8ops.top` 对应行的开头状态字母从 `V`（Valid，有效）变成了 `R`（Revoked，已吊销），并附带了吊销时间戳：
+
+```bash
+R	271126080000Z	261126080200Z,keyCompromise	1002	unknown	/CN=xx.8ops.top
+```
+
+#### 第二步：重新生成并发布 CRL 文件
+
+吊销状态写入数据库后，必须重新生成二进制（DER 格式）的 `.crl` 文件，并覆盖到你的 HTTP 服务器目录中：
+
+```bash
+# 生成最新的 DER 格式 CRL 文件并直接输出到 Web 目录
+openssl ca -config openssl.cnf \
+  -gencrl \
+  -outform DER \
+  -out /var/www/crl/ca.crl
+```
+
+#### 第三步：验证吊销是否生效
+
+你可以通过以下命令检查生成的 `ca.crl` 文件内容，确认 `xx.8ops.top` 的序列号已经在里面：
+
+```bash
+# 查看 CRL 文件的文本详情
+openssl crl -in /var/www/crl/ca.crl -inform DER -noout -text
+```
+
+在输出结果的 `Revoked Certificates:`（已吊销证书列表）下方，你应该能看到对应的序列号（如 `1002`）和吊销时间：
+
+```bash
+Revoked Certificates:
+    Serial Number: 1002
+        Revocation Date: Nov 26 08:02:00 2026 GMT
+        CRL entry extensions:
+            X509v3 CRL Reason Code:
+                Key Compromise
+```
+
+**模拟客户端在线验证：**
+将 CA 证书和最新的 CRL 文件合并，使用 `openssl verify` 模拟客户端验证 `xx.8ops.top.crt`：
+
+```bash
+cat ca.crt > verify_chain.pem
+openssl crl -in /var/www/crl/ca.crl -inform DER >> verify_chain.pem
+
+# 开启 -crl_check 进行吊销检查
+openssl verify -crl_check -CAfile verify_chain.pem certs/xx.8ops.top.crt
+```
+
+如果配置成功，终端会报错并明确提示证书已被吊销：
+
+```bash
+error 23 at 0 depth lookup: certificate revoked
+```
+
+#### 第四步：部署
+
+配置 Web 服务器提供响应（以 Nginx 为例）
+
+你不需要编写后端代码，只需配置 Nginx 作为静态文件服务器，直接返回该文件并设置正确的响应头（MIME Type）即可：
+
+```bash
+server {
+    listen 80;
+    server_name ://yourdomain.com;
+
+    location / {
+        root /var/www/crl;
+        
+        # 关键配置：告诉客户端这是一个标准的 PKIX 证书吊销列表文件
+        types {
+            application/pkix-crl crl;
+        }
+        
+        # 禁用缓存或设置较短缓存，确保吊销能及时生效
+        add_header Cache-Control "public, max-age=300";
+    }
+}
+```
+
+- **协议要求：** 必须监听 `80` 端口提供 `http://` 访问，切勿强制跳转 `https://`（防止验证死循环）。
+- **权限要求：** 必须允许匿名直接 `GET` 下载，不能加密码或鉴权。
 
 
 
