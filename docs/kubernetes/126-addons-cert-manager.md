@@ -4,32 +4,38 @@
 
 [Reference](https://jamielinux.com/docs/openssl-certificate-authority/introduction.html)
 
+[更新版 2026](126-Enterprise_Private_CA_RSA_ECC_Guide.md)
+
 ### 1.1 Root CA
 
 算法使用 RSA4096 或 SHA512 。
 
-```bash
-# 1，init
-ROOT_DIR=/opt/ca/root
-mkdir -p ${ROOT_DIR}
+#### 第一步：init
 
-# 2，openssl.cnf
-cat > ${ROOT_DIR}/openssl.cnf <<EOF
+```bash
+ROOT_DIR=ca/root      # /opt/ca/root
+mkdir -p ${ROOT_DIR}
+```
+
+#### 第二步：openssl.cnf
+
+```bash
+# vim ${ROOT_DIR}/openssl.cnf
 [ ca ]
 default_ca  = CA_default
 
 [ CA_default ]
-dir             = ${ROOT_DIR}
-certs           = \$dir/certs
-crl_dir         = \$dir/crl
-database        = \$dir/index.txt
-new_certs_dir   = \$dir/newcerts
-certificate     = \$dir/key/cacert.crt
-serial          = \$dir/serial
-crlnumber       = \$dir/crlnumber
-crl             = \$dir/crl.pem
-private_key     = \$dir/key/cakey.pem
-RANDFILE        = \$dir/key/.rand
+dir             = ca/root # replace
+certs           = $dir/certs
+crl_dir         = $dir/crl
+database        = $dir/index.txt
+new_certs_dir   = $dir/newcerts
+certificate     = $dir/key/cacert.crt
+serial          = $dir/serial
+crlnumber       = $dir/crlnumber
+crl             = $dir/crl.pem
+private_key     = $dir/key/cakey.pem
+RANDFILE        = $dir/key/.rand
 unique_subject  = no
 
 x509_extensions = usr_cert
@@ -86,24 +92,49 @@ authorityKeyIdentifier  = keyid:always, issuer:always
 keyUsage                = critical, cRLSign, digitalSignature, keyCertSign  
 
 [ req_attributes ]
-EOF
+```
 
-# 3，create cakey.pem
+#### 第三步：cakey.pem
+
+```bash
 mkdir -p ${ROOT_DIR}/newcerts ${ROOT_DIR}/key
 touch ${ROOT_DIR}/index.txt ${ROOT_DIR}/index.txt.attr
 echo 01 > ${ROOT_DIR}/serial
+
 openssl genrsa -out ${ROOT_DIR}/key/cakey.pem 4096
+```
 
-# 4，create ca.csr
-openssl req -new -key ${ROOT_DIR}/key/cakey.pem -out ${ROOT_DIR}/key/ca.csr \
+#### 第四步：ca.csr
+
+```bash
+openssl req -new \
+  -key ${ROOT_DIR}/key/cakey.pem \
+  -out ${ROOT_DIR}/key/ca.csr \
   -config ${ROOT_DIR}/openssl.cnf
+```
 
-# 5，create cacert.crt
-openssl ca -selfsign -in ${ROOT_DIR}/key/ca.csr -out ${ROOT_DIR}/key/cacert.crt \
-  -config ${ROOT_DIR}/openssl.cnf -extensions v3_ca
+#### 第五步：cacert.crt
 
-# 6，view
+```bash
+openssl ca -selfsign \
+  -in ${ROOT_DIR}/key/ca.csr \
+  -out ${ROOT_DIR}/key/cacert.crt \
+  -config ${ROOT_DIR}/openssl.cnf \
+  -extensions v3_ca
+```
+
+#### 第六步：detect
+
+```bash
+# view
 openssl x509 -text -in ${ROOT_DIR}/key/cacert.crt
+
+# verify
+openssl verify \
+    -CAfile "${ROOT_DIR}/key/cacert.crt" \
+    "${ROOT_DIR}/key/cacert.crt"
+# expect, ca/root/key/cacert.crt: OK
+# actual,
 
 # 生成了根CA的相关证书和私钥，可以用于签发其他的CA（二级CA），不可签发服务器证书
 ```
@@ -114,29 +145,33 @@ openssl x509 -text -in ${ROOT_DIR}/key/cacert.crt
 
 此二级CA不能继续签发出三级CA。
 
-```bash
-# init
-ROOT_DIR=/opt/ca/root
-AGENT_DIR=/opt/ca/agent
-mkdir -p ${AGENT_DIR}
+#### 第一步：init
 
-# openssl.cnf
-cat > ${AGENT_DIR}/openssl.cnf <<EOF
+```bash
+ROOT_DIR=ca/root      # /opt/ca/root
+AGENT_DIR=ca/agent    # /opt/ca/agent
+mkdir -p ${AGENT_DIR}
+```
+
+#### 第二步：openssl.cnf
+
+```bash
+# vim ${AGENT_DIR}/openssl.cnf
 [ ca ]
 default_ca  = CA_default
 
 [ CA_default ]
-dir             = ${AGENT_DIR}
-certs           = \$dir/certs
-crl_dir         = \$dir/crl
-database        = \$dir/index.txt
-new_certs_dir   = \$dir/newcerts
-certificate     = \$dir/key/cacert.crt
-serial          = \$dir/serial
-crlnumber       = \$dir/crlnumber
-crl             = \$dir/crl.pem
-private_key     = \$dir/key/cakey.pem
-RANDFILE        = \$dir/key/.rand
+dir             = ca/agent # replace
+certs           = $dir/certs
+crl_dir         = $dir/crl
+database        = $dir/index.txt
+new_certs_dir   = $dir/newcerts
+certificate     = $dir/key/cacert.crt
+serial          = $dir/serial
+crlnumber       = $dir/crlnumber
+crl             = $dir/crl.pem
+private_key     = $dir/key/cakey.pem
+RANDFILE        = $dir/key/.rand
 unique_subject  = no
 
 x509_extensions = usr_cert
@@ -188,28 +223,50 @@ keyUsage                = critical, nonRepudiation, digitalSignature, keyEnciphe
 extendedKeyUsage        = critical, serverAuth
 
 [ req_attributes ]
+```
 
-EOF
+#### 第三步：cakey.pem
 
-# 3，create dir
+```bash
 mkdir -p ${AGENT_DIR}/newcerts ${AGENT_DIR}/key
 touch ${AGENT_DIR}/index.txt ${AGENT_DIR}/index.txt.attr
 echo 01 > ${AGENT_DIR}/serial
 
-# 4，create cakey.pem
 openssl genrsa -out ${AGENT_DIR}/key/cakey.pem 4096
+```
 
-# 5，create ca.csr
-openssl req -new -key ${AGENT_DIR}/key/cakey.pem -out ${AGENT_DIR}/key/ca.csr \
-  -config /${AGENT_DIR}/openssl.cnf
+#### 第四步：ca.csr
 
-# 6，create cacert.crt
-openssl ca -in ${AGENT_DIR}/key/ca.csr -out ${AGENT_DIR}/key/cacert.crt \
-  -days=3650 -md sha512  -config ${ROOT_DIR}/openssl.cnf \
+```bash
+openssl req -new \
+  -key ${AGENT_DIR}/key/cakey.pem \
+  -out ${AGENT_DIR}/key/ca.csr \
+  -config ${AGENT_DIR}/openssl.cnf
+```
+
+#### 第五步：cacert.crt
+
+```bash
+openssl ca \
+  -in ${AGENT_DIR}/key/ca.csr \
+  -out ${AGENT_DIR}/key/cacert.crt \
+  -days=3650 -md sha512  \
+  -config ${ROOT_DIR}/openssl.cnf \
   -extensions v3_intermediate_ca
+```
 
-# 7，view
+#### 第六步：detect
+
+```bash
+# view
 openssl x509 -text -in ${AGENT_DIR}/key/cacert.crt
+
+# verify
+openssl verify \
+    -CAfile "${ROOT_DIR}/key/cacert.crt" \
+    "${AGENT_DIR}/key/cacert.crt"
+# expect, ca/agent/key/cacert.crt: OK
+# actual,
 
 # 生成了一个二级CA，这个二级CA可以签发服务器证书（不能签发其他的CA）
 ```
@@ -220,16 +277,20 @@ openssl x509 -text -in ${AGENT_DIR}/key/cacert.crt
 
 使用二级CA签发。
 
-```bash
-# init
-DOMAIN=8ops.top
-ROOT_DIR=/opt/ca/root
-AGENT_DIR=/opt/ca/agent
-DV_DIR=/opt/ca/8ops
-mkdir -p ${DV_DIR} 
+#### 第一步：init
 
-# openssl.cnf
-cat > ${DV_DIR}/openssl.cnf <<EOF
+```bash
+DOMAIN=8ops.top
+ROOT_DIR=ca/root      # /opt/ca/root
+AGENT_DIR=ca/agent    # /opt/ca/agent
+DV_DIR=ca/${DOMAIN}
+mkdir -p ${DV_DIR} 
+```
+
+#### 第二步：openssl.cnf
+
+```bash
+# vim ${DV_DIR}/openssl.cnf
 [ req ]
 prompt             = no
 distinguished_name = server_distinguished_name
@@ -254,28 +315,47 @@ keyUsage         = nonRepudiation, digitalSignature, keyEncipherment
 subjectAltName   = @alternate_names
 
 [ alternate_names ]
-DNS.1 = ${DOMAIN}
-DNS.2 = *.${DOMAIN}
+DNS.1 = 8ops.top
+DNS.2 = *.8ops.top # .no 编号重复会被覆盖
+```
 
-EOF
+#### 第三步：domain.key
 
-# 3，create domain.key
+```bash
 openssl genrsa -out ${DV_DIR}/${DOMAIN}.key 4096
+```
 
-# 4，create domain.csr
-openssl req -new -key ${DV_DIR}/${DOMAIN}.key -out ${DV_DIR}/${DOMAIN}.csr \
+#### 第四步：domain.csr
+
+```bash
+openssl req -new \
+  -key ${DV_DIR}/${DOMAIN}.key \
+  -out ${DV_DIR}/${DOMAIN}.csr \
   -config ${DV_DIR}/openssl.cnf
+```
 
-# 5，create domain.crt
+#### 第五步：domain.crt
+
+```bash
 # 根据CA/B论坛规定单张证书最长有效期已缩短至398天（约13个月），并计划在2029年缩短至47天
-openssl ca -in ${DV_DIR}/${DOMAIN}.csr -out ${DV_DIR}/${DOMAIN}.crt \
-  -days=398 -config ${AGENT_DIR}/openssl.cnf -extensions v3_ca
+openssl ca -in ${DV_DIR}/${DOMAIN}.csr \
+  -out ${DV_DIR}/${DOMAIN}.crt \
+  -days=398 \
+  -config ${AGENT_DIR}/openssl.cnf \
+  -extensions v3_ca
 
-# 6，merge domain.pem
+```
+
+#### 第六步：detect
+
+```bash
+# merge
 cat ${DV_DIR}/${DOMAIN}.crt ${AGENT_DIR}/key/cacert.crt ${ROOT_DIR}/key/cacert.crt > ${DV_DIR}/${DOMAIN}_all.crt
 
-# 7，view
+# view
 openssl x509 -text -in ${DV_DIR}/${DOMAIN}_all.crt
+
+# verify
 
 ```
 
@@ -295,7 +375,7 @@ CA和终端证书是有区别的，CA是用来颁发终端证书和签发二级C
 
 
 
-### 1.4 crl
+### 1.4 CRL 吊销
 
 终端域名证书注销列表。
 
