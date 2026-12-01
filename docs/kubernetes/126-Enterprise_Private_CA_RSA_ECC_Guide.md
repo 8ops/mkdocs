@@ -151,37 +151,41 @@ openssl version -a
 openssl list -providers
 ```
 
+---
+
+## 6. Part A：RSA 4096 Root → RSA 3072 Intermediate → RSA Domain
+
+### 6.1 初始化目录
+
 确认 OpenSSL 版本和 provider 正常。创建 RSA CA 目录：
 
 ```bash
-export PKI_BASE=/opt/pki-rsa
+export PKI_BASE=ca/pki-rsa
 export ROOT_DIR="${PKI_BASE}/root"
 export INT_DIR="${PKI_BASE}/intermediate"
 
-sudo install -d -m 700 \
+install -d -m 700 \
   "${ROOT_DIR}/private" "${ROOT_DIR}/certs" "${ROOT_DIR}/crl" "${ROOT_DIR}/newcerts" \
   "${INT_DIR}/private" "${INT_DIR}/certs" "${INT_DIR}/crl" \
   "${INT_DIR}/csr" "${INT_DIR}/newcerts"
 
-sudo touch "${ROOT_DIR}/index.txt" "${INT_DIR}/index.txt"
-echo 'unique_subject = no' | sudo tee "${ROOT_DIR}/index.txt.attr" >/dev/null
-echo 'unique_subject = no' | sudo tee "${INT_DIR}/index.txt.attr" >/dev/null
+touch "${ROOT_DIR}/index.txt" "${INT_DIR}/index.txt"
+echo 'unique_subject = no' | tee "${ROOT_DIR}/index.txt.attr" >/dev/null
+echo 'unique_subject = no' | tee "${INT_DIR}/index.txt.attr" >/dev/null
 
-echo 1000 | sudo tee "${ROOT_DIR}/serial" "${ROOT_DIR}/crlnumber" \
+echo 1000 | tee "${ROOT_DIR}/serial" "${ROOT_DIR}/crlnumber" \
   "${INT_DIR}/serial" "${INT_DIR}/crlnumber" >/dev/null
 
-sudo chmod 600 \
+chmod 600 \
   "${ROOT_DIR}/index.txt" "${ROOT_DIR}/index.txt.attr" "${ROOT_DIR}/serial" "${ROOT_DIR}/crlnumber" \
   "${INT_DIR}/index.txt" "${INT_DIR}/index.txt.attr" "${INT_DIR}/serial" "${INT_DIR}/crlnumber"
 ```
 
 实际生产中应由 CA 专用账户持有目录，不建议所有文件长期由 root 所有。上面的 `sudo` 仅用于展示初始化方式；后续命令应由受控 CA 账户执行。
 
----
 
-# Part A：RSA 4096 Root → RSA 3072 Intermediate → RSA Domain
 
-## 6. Root CA 配置
+### 6.2 Root CA 配置
 
 创建 `${ROOT_DIR}/root.cnf`：
 
@@ -228,9 +232,9 @@ x509_extensions     = v3_root_ca
 
 [ root_dn ]
 C  = CN
-O  = Example Corporation
-OU = Security
-CN = Example Enterprise Root CA
+O  = 8OPS Technology Co Ltd
+OU = 8OPS Root CA Security
+CN = Global 8OPS Enterprise Root CA
 
 [ v3_root_ca ]
 subjectKeyIdentifier   = hash
@@ -247,7 +251,7 @@ keyUsage               = critical, keyCertSign, cRLSign
 
 注意：`C`、`O` 等 DN 字段应替换为企业真实、稳定的标识。Root 的 `policy_ca` 使用 `match` 要求中间 CA CSR 的国家和组织字段与 Root DN 一致；如企业 DN 规划不同，应同步调整 policy。
 
-## 7. 生成 Root RSA 4096 私钥和自签名证书
+### 6.3 生成 Root RSA 4096 私钥和自签名证书
 
 ```bash
 # 生成加密 RSA 4096 私钥；交互输入强口令
@@ -279,7 +283,7 @@ chmod 444 "${ROOT_DIR}/root.cert.pem"
 
 Root 私钥密码应离线保管。若 Root 私钥丢失，无法继续签发；若泄露，则必须启动 Root CA 事件响应和信任锚替换计划。
 
-## 8. Intermediate CA 配置
+### 6.4 Intermediate CA 配置
 
 创建 `${INT_DIR}/intermediate.cnf`：
 
@@ -326,12 +330,12 @@ string_mask         = utf8only
 
 [ intermediate_dn ]
 C  = CN
-O  = Example Corporation
-OU = PKI Operations
-CN = Example Enterprise Intermediate CA 01
+O  = 8OPS Technology Co Ltd
+OU = 8OPS Root CA PKI Operations
+CN = Global 8OPS Enterprise Intermediate CA X1
 ```
 
-## 9. 生成 Intermediate RSA 3072 并由 Root 签发
+### 6.5 生成 Intermediate RSA 3072 并由 Root 签发
 
 在 Intermediate CA 主机执行：
 
@@ -352,20 +356,19 @@ openssl req -new \
   -out "${INT_DIR}/csr/intermediate.csr.pem"
 ```
 
-将 CSR 安全转移到离线 Root CA 主机。Root CA 主机执行：
+建议将 CSR 安全转移到离线 Root CA 主机。Root CA 主机执行：
 
 ```bash
-export ROOT_DIR=/opt/pki-rsa/root
+openssl req -in "${INT_DIR}/csr/intermediate.csr.pem" -noout -verify -subject
 
-openssl req -in intermediate.csr.pem -noout -verify -subject
-
+# intermediate 自签名；5 年，按企业策略可缩短
 openssl ca -batch \
   -config "${ROOT_DIR}/root.cnf" \
   -extensions v3_intermediate_ca \
   -days 1825 \
   -md sha256 \
-  -in intermediate.csr.pem \
-  -out intermediate.cert.pem
+  -in "${INT_DIR}/csr/intermediate.csr.pem" \
+  -out "${INT_DIR}/intermediate.cert.pem"
 ```
 
 将签发后的 `intermediate.cert.pem` 安全传回 Intermediate CA 主机，放入 `${INT_DIR}/intermediate.cert.pem`。Root 私钥不应离开 Root CA 环境。
@@ -384,17 +387,17 @@ openssl x509 -in "${INT_DIR}/intermediate.cert.pem" -noout -subject -issuer -dat
 
 ---
 
-## 10. RSA Domain 证书签发
+### 6.6 RSA Domain 证书签发
 
 以下以 `app.example.internal` 为例。请替换域名及 SAN。通配符 `*.example.internal` 只匹配一个标签层级，不匹配 `a.b.example.internal`。
 
 ```bash
-export DOMAIN=app.example.internal
+export DOMAIN=8ops.top
 export DOMAIN_DIR="${PKI_BASE}/domains/${DOMAIN}"
 install -d -m 700 "${DOMAIN_DIR}"
 ```
 
-### 10.1 生成 Domain 私钥和 CSR 配置
+#### 6.6.1 生成 Domain 私钥和 CSR 配置
 
 创建 `${DOMAIN_DIR}/domain.cnf`：
 
@@ -408,16 +411,16 @@ string_mask         = utf8only
 
 [ domain_dn ]
 C  = CN
-O  = Example Corporation
-OU = Application
-CN = app.example.internal
+O  = 8OPS Technology Co Ltd
+OU = 8OPS Root CA PKI Application
+CN = 8ops.top
 
 [ req_ext ]
 subjectAltName = @alt_names
 
 [ alt_names ]
-DNS.1 = app.example.internal
-DNS.2 = api.example.internal
+DNS.1 = 8ops.top
+DNS.2 = *.8ops.top
 ```
 
 生成 RSA 3072 私钥和 CSR：
@@ -440,7 +443,7 @@ openssl req -in "${DOMAIN_DIR}/domain.csr.pem" -noout -verify -subject -text
 
 服务器私钥通常需要由服务进程自动读取，因此本例未加密 Domain 私钥；应依靠文件权限、服务账户隔离、密钥管理系统或 HSM 保护。若业务支持交互式解锁，可使用加密私钥。
 
-### 10.2 定义 CA 端签发扩展
+#### 6.6.2 定义 CA 端签发扩展
 
 创建 `${DOMAIN_DIR}/issue-ext.cnf`：
 
@@ -454,8 +457,8 @@ extendedKeyUsage = serverAuth
 subjectAltName = @server_alt_names
 
 [ server_alt_names ]
-DNS.1 = app.example.internal
-DNS.2 = api.example.internal
+DNS.1 = 8ops.top
+DNS.2 = *.8ops.top
 ```
 
 RSA 证书使用 `digitalSignature, keyEncipherment`，兼容常见 RSA TLS 用途。若只支持现代 ECDHE 套件，`keyEncipherment` 不参与 TLS 1.3 密钥交换，但保留对部分旧客户端的兼容性。
@@ -471,7 +474,7 @@ cat "${INT_DIR}/intermediate.cnf" "${DOMAIN_DIR}/issue-ext.cnf" \
 chmod 600 "${DOMAIN_DIR}/issue.cnf"
 ```
 
-### 10.3 Intermediate 签发 Domain 证书
+#### 6.6.3 Intermediate 签发 Domain 证书
 
 在 Intermediate CA 主机执行：
 
@@ -489,7 +492,7 @@ chmod 444 "${DOMAIN_DIR}/domain.cert.pem"
 
 `openssl ca` 会更新 Intermediate 的 `index.txt` 和 `serial`。不要并发运行多个 `openssl ca` 实例操作同一数据库。
 
-### 10.4 生成服务端证书链文件
+#### 6.6.4 生成服务端证书链文件
 
 服务端通常发送叶子证书和 Intermediate 证书，不发送 Root：
 
@@ -504,14 +507,14 @@ Nginx 等服务的证书链文件应使用 `chain.pem`；私钥使用 `domain.ke
 
 ---
 
-# Part B：ECC P-384 Root → ECC P-384 Intermediate → ECC P-256 Domain
+## 7. Part B：ECC P-384 Root → ECC P-384 Intermediate → ECC P-256 Domain
 
 ECC 的 CA 数据库、OpenSSL CA 配置、CSR 及签发流程与 RSA 相同；区别主要是密钥生成曲线和签名摘要。建议使用单独的 `/opt/pki-ecc`，不要覆盖 RSA CA 数据库。
 
-## 11. 初始化 ECC CA 目录
+### 7.1 初始化 ECC CA 目录
 
 ```bash
-export PKI_BASE=/opt/pki-ecc
+export PKI_BASE=ca/pki-ecc
 export ROOT_DIR="${PKI_BASE}/root"
 export INT_DIR="${PKI_BASE}/intermediate"
 
@@ -531,11 +534,15 @@ chmod 600 "${ROOT_DIR}/index.txt" "${ROOT_DIR}/index.txt.attr" "${ROOT_DIR}/seri
   "${INT_DIR}/index.txt" "${INT_DIR}/index.txt.attr" "${INT_DIR}/serial" "${INT_DIR}/crlnumber"
 ```
 
-复用第 6 节 Root 配置和第 8 节 Intermediate 配置，建议把配置中的 `default_md`、`default_md` 对应签名摘要改为 `sha384`。ECC Root 和 Intermediate 使用 SHA-384 签名。
+复用第 6.2 节 Root 配置和第 6.4 节 Intermediate 配置，建议把配置中的 `default_md`、`default_md` 对应签名摘要改为 `sha384`。ECC Root 和 Intermediate 使用 SHA-384 签名。
 
-## 12. 生成 ECC P-384 Root CA
+### 7.2 生成 ECC P-384 Root CA
 
 ```bash
+# 复用cnf配置
+cp ca/pki-rsa/root/root.cnf ca/pki-ecc/root/root.cnf
+cp ca/pki-rsa/intermediate/intermediate.cnf ca/pki-ecc/intermediate/intermediate.cnf
+
 openssl genpkey \
   -algorithm EC \
   -pkeyopt ec_paramgen_curve:secp384r1 \
@@ -561,7 +568,7 @@ openssl ca -selfsign -batch \
 chmod 444 "${ROOT_DIR}/root.cert.pem"
 ```
 
-## 13. 生成 ECC P-384 Intermediate CA
+### 7.3 生成 ECC P-384 Intermediate CA
 
 ```bash
 openssl genpkey \
@@ -587,8 +594,8 @@ openssl ca -batch \
   -extensions v3_intermediate_ca \
   -days 1825 \
   -md sha384 \
-  -in intermediate.csr.pem \
-  -out intermediate.cert.pem
+  -in "${INT_DIR}/csr/intermediate.csr.pem" \
+  -out "${INT_DIR}/intermediate.cert.pem"
 ```
 
 将签发证书传回 Intermediate 主机，并验证：
@@ -597,14 +604,18 @@ openssl ca -batch \
 openssl verify -CAfile "${ROOT_DIR}/root.cert.pem" "${INT_DIR}/intermediate.cert.pem"
 ```
 
-## 14. 生成 ECC P-256 Domain 证书
+### 7.4 生成 ECC P-256 Domain 证书
 
 Domain CSR 配置可沿用 RSA 章节的 `domain.cnf`，调整默认摘要为 SHA-256，并按实际域名维护 SAN。
 
 ```bash
-export DOMAIN=app.example.internal
+export DOMAIN=8ops.top
 export DOMAIN_DIR="${PKI_BASE}/domains/${DOMAIN}"
+mkdir -p "${DOMAIN_DIR}"
 install -d -m 700 "${DOMAIN_DIR}"
+
+# 复用domans cnf配置
+cp ca/pki-rsa/domains/8ops.top/*.cnf ca/pki-ecc/domains/8ops.top/
 
 # P-256 / prime256v1 服务器私钥
 openssl genpkey \
@@ -635,8 +646,8 @@ extendedKeyUsage = serverAuth
 subjectAltName = @server_alt_names
 
 [ server_alt_names ]
-DNS.1 = app.example.internal
-DNS.2 = api.example.internal
+DNS.1 = 8ops.top
+DNS.2 = *.8ops.top
 ```
 
 将此配置保存为 `${DOMAIN_DIR}/issue-ext.cnf`，然后：
@@ -661,11 +672,11 @@ cat "${DOMAIN_DIR}/domain.cert.pem" "${INT_DIR}/intermediate.cert.pem" \
 
 ---
 
-## 15. 证书链与用途验证（RSA / ECC 通用）
+### 7.5 证书链与用途验证（RSA / ECC 通用）
 
 建议把 Root、Intermediate、Domain 证书分别保存为独立 PEM 文件。不要用 `openssl x509 -in chain.pem -text` 来验证整条链；该命令通常只显示第一个证书。
 
-### 15.1 检查证书主体、签发者、有效期和扩展
+#### 7.5.1 检查证书主体、签发者、有效期和扩展
 
 ```bash
 openssl x509 -in "${ROOT_DIR}/root.cert.pem" -noout -subject -issuer -dates
@@ -685,14 +696,14 @@ openssl x509 -in "${DOMAIN_DIR}/domain.cert.pem" -noout -ext subjectAltName
 openssl x509 -in "${DOMAIN_DIR}/domain.cert.pem" -noout -ext basicConstraints -ext keyUsage -ext extendedKeyUsage
 ```
 
-### 15.2 验证完整链及域名
+#### 7.5.2 验证完整链及域名
 
 ```bash
 openssl verify \
   -verbose \
   -show_chain \
   -purpose sslserver \
-  -verify_hostname app.example.internal \
+  -verify_hostname verify.8ops.top \
   -CAfile "${ROOT_DIR}/root.cert.pem" \
   -untrusted "${INT_DIR}/intermediate.cert.pem" \
   "${DOMAIN_DIR}/domain.cert.pem"
@@ -705,7 +716,7 @@ openssl verify \
 
 验证另一个 SAN 时，把 `-verify_hostname` 替换成对应 DNS 名称。
 
-### 15.3 检查证书与私钥是否匹配
+#### 7.5.3 检查证书与私钥是否匹配
 
 RSA 和 ECC 都可使用公钥摘要比较：
 
@@ -720,7 +731,7 @@ openssl x509 -in "${DOMAIN_DIR}/domain.cert.pem" -pubkey -noout \
 
 两次摘要必须一致。
 
-### 15.4 检查算法和密钥长度
+#### 7.5.4 检查算法和密钥长度
 
 ```bash
 openssl x509 -in "${DOMAIN_DIR}/domain.cert.pem" -noout -text \
@@ -729,11 +740,11 @@ openssl x509 -in "${DOMAIN_DIR}/domain.cert.pem" -noout -text \
 
 ---
 
-## 16. CRL 吊销管理
+## 8. CRL 吊销管理
 
 证书被替换、私钥泄露、服务器退役或域名授权撤销时，应按内部流程吊销旧证书。
 
-### 16.1 Intermediate CA 吊销 Domain 证书
+### 8.1 Intermediate CA 吊销 Domain 证书
 
 在 Intermediate CA 主机执行：
 
@@ -767,7 +778,7 @@ openssl verify \
 
 未吊销时应为 `OK`；吊销后应报告 revoked。客户端是否实际执行 CRL/OCSP 检查取决于 TLS 软件及其配置，不能仅因为生成了 CRL 就认为客户端已启用吊销检查。
 
-### 16.2 CRL 发布与更新
+### .2 CRL 发布与更新
 
 - 定期生成并发布 Intermediate CRL，建议每 7 天更新一次，并在到期前提前发布。
 - 通过受控 HTTP 地址或企业内部配置管理分发 CRL。
@@ -779,7 +790,7 @@ openssl verify \
 
 ---
 
-## 17. 生产安全基线
+## 9. 生产安全基线
 
 | 项目 | 建议 |
 |---|---|
@@ -812,7 +823,7 @@ tar --acls --xattrs -czf ca-intermediate-backup-$(date +%F).tar.gz \
 
 ---
 
-## 18. 上线前检查清单
+## 10. 上线前检查清单
 
 - [ ] Root 证书为自签名，`CA:TRUE,pathlen:1`。
 - [ ] Intermediate 由 Root 签发，`CA:TRUE,pathlen:0`。
@@ -828,7 +839,7 @@ tar --acls --xattrs -czf ca-intermediate-backup-$(date +%F).tar.gz \
 - [ ] 已备份 CA 数据库、配置、证书和加密私钥，并完成恢复演练。
 - [ ] 已验证目标 Linux、OpenSSL、Java、浏览器、负载均衡器和业务客户端兼容性。
 
-## 19. 风险与回滚说明
+## 11. 风险与回滚说明
 
 1. **不要覆盖现有 CA 数据库。** 本方案建议先在新的 `/opt/pki-rsa`、`/opt/pki-ecc` 目录试运行；不要直接改造正在使用的 Root/Intermediate 数据库。
 2. **不要在现有 CA 上直接更换算法或私钥。** CA 公钥变更意味着新的 CA 身份和信任链，需要重新分发 Root 信任锚或设计交叉签名迁移。
@@ -838,7 +849,7 @@ tar --acls --xattrs -czf ca-intermediate-backup-$(date +%F).tar.gz \
 
 ---
 
-## 20. 参考资料
+## 12. 参考资料
 
 1. CA/Browser Forum — TLS Baseline Requirements：<https://cabforum.org/working-groups/server/baseline-requirements/requirements/>
 2. OpenSSL `openssl-ca`：<https://docs.openssl.org/3.5/man1/openssl-ca/>
