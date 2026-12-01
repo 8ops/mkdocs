@@ -1,0 +1,11 @@
+[ server_cert ]
+basicConstraints = critical, CA:FALSE
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid, issuer
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @server_alt_names
+
+[ server_alt_names ]
+DNS.1 = 8ops.top
+DNS.2 = *.8ops.top

@@ -1,0 +1,66 @@
+[ ca ]
+default_ca  = CA_default
+
+[ CA_default ]
+dir             = ca/agent # replace
+certs           = $dir/certs
+crl_dir         = $dir/crl
+database        = $dir/index.txt
+new_certs_dir   = $dir/newcerts
+certificate     = $dir/key/cacert.crt
+serial          = $dir/serial
+crlnumber       = $dir/crlnumber
+crl             = $dir/crl.pem
+private_key     = $dir/key/cakey.pem
+RANDFILE        = $dir/key/.rand
+unique_subject  = no
+
+x509_extensions = usr_cert
+copy_extensions = copy
+
+name_opt    = ca_default
+cert_opt    = ca_default
+
+default_days     = 3650 # 10 years
+default_crl_days = 30
+default_md       = sha512
+preserve         = no
+policy           = policy_ca
+
+[ policy_ca ]
+countryName             = supplied
+stateOrProvinceName     = supplied
+organizationName        = supplied
+organizationalUnitName  = supplied
+commonName              = supplied
+emailAddress            = optional
+
+[ req ]
+default_bits        = 4096
+default_keyfile     = privkey.pem
+distinguished_name  = req_distinguished_name
+attributes          = req_attributes
+x509_extensions     = v3_ca
+string_mask         = utf8only
+utf8                = yes
+prompt              = no
+
+[ req_distinguished_name ]
+countryName             = CN
+stateOrProvinceName     = Shanghai 
+localityName            = Shanghai
+organizationName        = 8OPS Technology Co Ltd
+organizationalUnitName  = IT Department
+commonName              = GLOBAL 8OPS Intermediate CA X1
+
+[ usr_cert ]
+basicConstraints = CA:FALSE
+
+[ v3_ca ]
+basicConstraints        = critical, CA:FALSE
+subjectKeyIdentifier    = hash
+authorityKeyIdentifier  = keyid:always, issuer:always
+keyUsage                = critical, nonRepudiation, digitalSignature, keyEncipherment, keyAgreement 
+extendedKeyUsage        = critical, serverAuth
+
+[ req_attributes ]
